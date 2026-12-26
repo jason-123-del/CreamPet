@@ -33,6 +33,9 @@ REPEATS = (REPEAT_NONE, REPEAT_DAILY, REPEAT_INTERVAL)
 MAX_TEXT_LEN = 60
 MIN_INTERVAL_MIN, MAX_INTERVAL_MIN = 1, 600
 DEFAULT_INTERVAL_MIN = 40
+# 间隔提醒比排定时刻晚超过这个量才算"补响"（休眠 / 关机错过）：
+# 平时 1 秒轮询的误差远小于它，不会被误判；补响后从当下重新计时。
+CATCH_UP_LATE = timedelta(minutes=1)
 
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
@@ -253,11 +256,14 @@ class ReminderScheduler:
                     rem.due += timedelta(days=1)
                 self._push(rem)
             elif rem.repeat == REPEAT_INTERVAL:
-                # 按固定间隔重排；若电脑休眠错过了多个时段，只补发一次，
-                # 下一次排到严格晚于 now 的整间隔时刻，避免开机后连环轰炸。
+                # 按固定间隔重排：准点触发的保持在整间隔格点上（due += N）。
+                # 若是补响（电脑休眠/关机错过了原定时刻，晚于 CATCH_UP_LATE），
+                # 只补发这一次，并从补响这一刻重新计时——不重新计时的话，
+                # 下一次可能落在整间隔点上，刚补响一两分钟就又响。
                 step = timedelta(minutes=rem.interval_min)
-                rem.due = rem.due + step
-                while rem.due <= now:
+                if now - rem.due > CATCH_UP_LATE:
+                    rem.due = now + step
+                else:
                     rem.due += step
                 self._push(rem)
             else:

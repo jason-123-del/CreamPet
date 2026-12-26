@@ -122,11 +122,31 @@ def test_interval_fires_and_reschedules():
 def test_interval_catch_up_only_once():
     s = make_scheduler()
     rem = s.add("喝水", T0 + timedelta(minutes=40), REPEAT_INTERVAL, interval_min=40)
-    # 电脑休眠 3 小时回来：只补响一次，下一次排到严格晚于 now 的整间隔时刻
+    # 电脑休眠 3 小时回来：只补响一次，并从补响这一刻重新计时（40 分钟后）
     fired = s.pop_due(T0 + timedelta(hours=3))
     assert [r.id for r in fired] == [rem.id]
-    assert rem.due == T0 + timedelta(minutes=200)  # 40 + 4×40 = 200 > 180
+    assert rem.due == T0 + timedelta(hours=3, minutes=40)
     assert s.pop_due(T0 + timedelta(hours=3)) == []  # 不会连环轰炸
+
+
+def test_interval_catch_up_does_not_ring_again_soon():
+    """评阅反馈的场景：40 分钟提醒休眠 199 分钟醒来，补响后不应 1 分钟后又响。"""
+    s = make_scheduler()
+    rem = s.add("喝水", T0 + timedelta(minutes=40), REPEAT_INTERVAL, interval_min=40)
+    wake = T0 + timedelta(minutes=40 + 199)
+    assert s.pop_due(wake) == [rem]
+    assert rem.due == wake + timedelta(minutes=40)            # 从补响时刻起算
+    assert s.pop_due(wake + timedelta(minutes=1)) == []       # 1 分钟后不响
+    assert s.pop_due(wake + timedelta(minutes=40)) == [rem]   # 40 分钟后才再响
+
+
+def test_interval_on_time_stays_on_grid():
+    """准点触发（轮询误差内）仍保持在整间隔格点上，不累积漂移。"""
+    s = make_scheduler()
+    rem = s.add("喝水", T0 + timedelta(minutes=40), REPEAT_INTERVAL, interval_min=40)
+    fired = s.pop_due(T0 + timedelta(minutes=40, seconds=1))  # 晚了 1 秒：算准点
+    assert [r.id for r in fired] == [rem.id]
+    assert rem.due == T0 + timedelta(minutes=80)
 
 
 def test_interval_validation():
