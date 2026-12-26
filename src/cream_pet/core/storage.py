@@ -1,7 +1,7 @@
 """提醒数据的 JSON 持久化。
 
 - 保存：先写临时文件再 os.replace 原子替换，避免写一半断电/崩溃留下坏文件。
-- 读取：文件缺失 → 空队列；文件损坏 → 备份为 .bak 后从空开始；
+- 读取：文件缺失 → 空队列；文件损坏（含编码不是 UTF-8）→ 备份为 .bak 后从空开始；
   单条坏数据跳过，不影响其余提醒。
 """
 from __future__ import annotations
@@ -31,16 +31,19 @@ def save_reminders(path: Path, scheduler: ReminderScheduler) -> None:
 def load_reminders(path: Path, now=None) -> ReminderScheduler:
     scheduler = ReminderScheduler(now)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig：兼容记事本保存的带 BOM 文件
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return scheduler
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):  # ValueError 含 JSONDecodeError / UnicodeDecodeError
         try:
             path.replace(path.with_suffix(".bak"))
         except OSError:
             pass
         return scheduler
     items = raw.get("reminders", []) if isinstance(raw, dict) else []
+    if not isinstance(items, list):
+        items = []
     for item in items:
         try:
             scheduler.restore(Reminder.from_dict(item))

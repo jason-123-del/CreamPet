@@ -104,6 +104,9 @@ class Reminder:
             DEFAULT_INTENSITY if raw_intensity is None else _check_intensity(raw_intensity)
         )
         due = datetime.fromisoformat(str(data["due"]))
+        if due.tzinfo is not None:
+            # 手写的 "...+08:00" / "...Z"：换算成本地时间，否则无法与其余提醒比较
+            due = due.astimezone().replace(tzinfo=None)
         rid = str(data.get("id") or uuid.uuid4().hex[:8])
         return cls(
             id=rid,
@@ -242,9 +245,12 @@ class ReminderScheduler:
             rem = self._items[rid]
             fired.append(rem)
             if rem.repeat == REPEAT_DAILY:
-                # 跳到严格晚于 now 的下一次：错过的天数一并跳过
-                days = (now.date() - rem.due.date()).days + 1
-                rem.due = rem.due + timedelta(days=days)
+                # 跳到严格晚于 now 的下一次：错过的天数一并跳过。
+                # 不能直接按日期差 +1：昨晚 22:00 的提醒今早 8:00 才补响时，
+                # 今天 22:00 还没到，下一次应是今晚而不是明晚。
+                rem.due += timedelta(days=(now.date() - rem.due.date()).days)
+                if rem.due <= now:
+                    rem.due += timedelta(days=1)
                 self._push(rem)
             elif rem.repeat == REPEAT_INTERVAL:
                 # 按固定间隔重排；若电脑休眠错过了多个时段，只补发一次，

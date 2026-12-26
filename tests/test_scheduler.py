@@ -78,6 +78,28 @@ def test_daily_skips_missed_days():
     assert rem.due == T0 + timedelta(days=1)  # 跳到严格晚于 now 的下一次
 
 
+def test_daily_missed_overnight_still_fires_today():
+    """昨晚 22:00 关着机，今早 8:00 补响一次后，今晚 22:00 仍要响。"""
+    s = make_scheduler()
+    rem = s.add("吃药", datetime(2026, 12, 9, 22, 0), repeat=REPEAT_DAILY)
+    assert s.pop_due(datetime(2026, 12, 10, 8, 0)) == [rem]
+    assert rem.due == datetime(2026, 12, 10, 22, 0)
+
+
+def test_daily_next_due_is_first_one_after_now():
+    """各种迟到时长下，下一次都等于"逐日 +1 直到晚于 now"。"""
+    due = datetime(2026, 12, 1, 22, 30)
+    for hours in range(0, 97):
+        now = due + timedelta(hours=hours)
+        s = make_scheduler()
+        rem = s.add("x", due, repeat=REPEAT_DAILY)
+        s.pop_due(now)
+        expected = due
+        while expected <= now:
+            expected += timedelta(days=1)
+        assert rem.due == expected, hours
+
+
 def test_past_once_fires_immediately():
     s = make_scheduler()
     rem = s.add("迟到的", T0 - timedelta(hours=1))

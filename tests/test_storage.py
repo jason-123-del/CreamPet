@@ -2,6 +2,8 @@
 import json
 from datetime import datetime, timedelta
 
+import pytest
+
 from cream_pet.core.scheduler import REPEAT_DAILY, REPEAT_INTERVAL
 from cream_pet.core.storage import load_reminders, save_reminders
 
@@ -153,3 +155,43 @@ def test_bad_intensity_entry_is_skipped(tmp_path):
     assert len(s) == 1
     assert s.items()[0].text == "保留"
     assert s.items()[0].intensity == 2
+
+
+def _one_reminder_json() -> str:
+    item = {"text": "喝水", "due": T0.isoformat()}
+    return json.dumps({"version": 1, "reminders": [item]}, ensure_ascii=False)
+
+
+def test_utf8_bom_file_is_accepted(tmp_path):
+    """旧版记事本存的 UTF-8 带 BOM，内容没坏，应正常读入。"""
+    path = tmp_path / "reminders.json"
+    path.write_text(_one_reminder_json(), encoding="utf-8-sig")
+    assert [r.text for r in load_reminders(path).items()] == ["喝水"]
+
+
+def test_non_utf8_file_is_backed_up(tmp_path):
+    path = tmp_path / "reminders.json"
+    path.write_bytes(_one_reminder_json().encode("gbk"))
+    assert len(load_reminders(path)) == 0
+    assert path.with_suffix(".bak").exists()
+
+
+@pytest.mark.parametrize("value", ["null", "42", '"x"', "{}"])
+def test_reminders_field_not_a_list(tmp_path, value):
+    path = tmp_path / "reminders.json"
+    path.write_text('{"reminders": %s}' % value, encoding="utf-8")
+    assert len(load_reminders(path)) == 0
+
+
+def test_due_with_timezone_becomes_local(tmp_path):
+    """手写的带时区时间换算成本地时间，能与普通条目一起排序和触发。"""
+    path = tmp_path / "reminders.json"
+    items = [
+        {"text": "带时区", "due": T0.astimezone().isoformat()},
+        {"text": "普通", "due": (T0 + timedelta(hours=1)).isoformat()},
+    ]
+    path.write_text(json.dumps({"reminders": items}), encoding="utf-8")
+    s = load_reminders(path)
+    assert [r.text for r in s.items()] == ["带时区", "普通"]
+    assert s.items()[0].due == T0
+    assert len(s.pop_due(T0 + timedelta(hours=2))) == 2

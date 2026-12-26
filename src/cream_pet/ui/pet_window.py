@@ -41,6 +41,7 @@ import json
 import math
 import os
 import random
+import sys
 import time
 from datetime import datetime, timedelta
 
@@ -251,7 +252,7 @@ class Pet(QWidget):
                 REPEAT_INTERVAL,
                 interval_min=40,
             )
-            save_reminders(REMINDERS_FILE, self._scheduler)
+            self._save_reminders()
 
         # ---- 姿势 / 动作状态 ----
         self.state = "idle"          # idle / trans / hold / drag / fall
@@ -367,8 +368,14 @@ class Pet(QWidget):
         s = QSettings(ORG, APP)
         s.setValue("scale", round(self._scale, 3))
 
-    def _save_reminders(self) -> None:
-        save_reminders(REMINDERS_FILE, self._scheduler)
+    def _save_reminders(self) -> bool:
+        """保存提醒；写不进去时返回 False（槽函数里漏出异常会让 PyQt6 直接终止进程）。"""
+        try:
+            save_reminders(REMINDERS_FILE, self._scheduler)
+        except OSError as exc:
+            print(f"提醒保存失败：{exc}", file=sys.stderr)
+            return False
+        return True
 
     def _save_all(self) -> None:
         self._save_pos()
@@ -625,6 +632,10 @@ class Pet(QWidget):
             self._vx = 0.0
             self._vy = 0.0
             self._y = floor
+            avail = self._screen().availableGeometry()
+            self._x = clamp_x(
+                self._x, float(self._w), float(avail.left()), float(avail.right())
+            )
             self._squash_amp = 0.12
             self._squash_t = 0.0
             self._enter_idle()
@@ -684,9 +695,8 @@ class Pet(QWidget):
             self._finish_transition()
         if self._asleep or self.pose == "lie":
             self._wake_up(announce=False)
-        names = "、".join(r.text for r in fired[:2])
-        if len(fired) > 2:
-            names += "…"
+        # 全部念出来：一次性提醒触发后就删掉了，省略的内容再也查不到
+        names = "、".join(r.text for r in fired)
         # 同时到期的多条提醒取最强的一档：喝水和起身同时到期、若其中一条是"强烈"，
         # 就用"强烈"的气泡和遍数播报，不会被另一条普通提醒冲淡。
         level = max(getattr(r, "intensity", 1) for r in fired)
@@ -708,9 +718,10 @@ class Pet(QWidget):
             return
         line = self._reminder_queue.pop(0)
         st = self._reminder_style
-        self.bubble.say(line, st.hold_ms, st)
+        hold = max(st.hold_ms, quotes.quote_ms(line))  # 多条合并时句子长，多停一会儿
+        self.bubble.say(line, hold, st)
         if self._reminder_queue:
-            self.reminder_repeat.start(st.hold_ms + st.gap_ms)
+            self.reminder_repeat.start(hold + st.gap_ms)
 
     def _add_reminder(self) -> None:
         dlg = AddReminderDialog(self)
@@ -719,8 +730,9 @@ class Pet(QWidget):
             self._scheduler.add(
                 text, due, repeat, interval_min=interval_min, intensity=intensity
             )
-            self._save_reminders()
-            if repeat == REPEAT_INTERVAL:
+            if not self._save_reminders():
+                self.say("记住了，但没能写进文件，重启后会忘掉…", 3600)
+            elif repeat == REPEAT_INTERVAL:
                 self.say(f"好的，每 {interval_min} 分钟提醒你：{text}", 3200)
             else:
                 when = "明天" if due.date() > datetime.now().date() else "今天"
@@ -729,7 +741,8 @@ class Pet(QWidget):
     def _manage_reminders(self) -> None:
         dlg = ManageRemindersDialog(self._scheduler, self)
         dlg.exec()
-        self._save_reminders()
+        if not self._save_reminders():
+            self.say("改动没能写进文件，重启后会变回去…", 3600)
 
     # ---------- 语录 / 自启动 ----------
     def _new_quote(self) -> None:
@@ -738,8 +751,8 @@ class Pet(QWidget):
         self._spawn_hearts(1)
 
     def _edit_quotes(self) -> None:
-        quotes.ensure_file(QUOTES_FILE)
         try:
+            quotes.ensure_file(QUOTES_FILE)
             os.startfile(QUOTES_FILE)  # type: ignore[attr-defined]
             self.say("改完保存，下一次播放就会生效~", 3000)
         except (OSError, AttributeError):
@@ -785,6 +798,12 @@ class Pet(QWidget):
         self._reminder_style = NORMAL_STYLE
         self.bubble.say(text, ms, NORMAL_STYLE)
 
+    def say_opening(self, text: str, ms: int) -> None:
+        """开场白：说完再开始检查提醒，免得关机期间到点的提醒一秒后就把它顶掉。"""
+        self.say(text, ms)
+        self.reminder_timer.stop()
+        QTimer.singleShot(ms, lambda: self.reminder_timer.start(1000))
+
     def _spawn_hearts(self, n: int = 3) -> None:
         for _ in range(n):
             self._hearts.append(
@@ -811,6 +830,13 @@ class Pet(QWidget):
         self._react()
         if self.state == "hold":
             self._enter_idle()  # 撸完恢复自由节律
+
+    def call_out(self) -> None:
+        """托盘"叫它一声"：跑到屏幕外了先接回来，再当作摸了一下。"""
+        self.show()
+        if self.state not in ("drag", "fall") and not self._visible_on_any_screen():
+            self._center_on_screen()
+        self._on_single_click()
 
     def _double_click(self) -> None:
         self._squash_amp = 0.34

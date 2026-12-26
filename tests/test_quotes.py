@@ -52,3 +52,16 @@ def test_random_quote_reproducible_with_seed(tmp_path):
 def test_quote_ms_scales_with_length():
     assert quotes.quote_ms("喵") == 3500          # 下限
     assert quotes.quote_ms("很长的语录" * 40) == 9000  # 上限
+
+
+def test_utf8_bom_file_is_accepted(tmp_path):
+    path = tmp_path / "quotes.json"
+    path.write_text('{"quotes": ["你好"]}', encoding="utf-8-sig")
+    assert quotes.load_quotes(path) == ["你好"]
+
+
+def test_non_utf8_file_falls_back(tmp_path):
+    """记事本选 ANSI 保存（GBK）时回退默认语录，不能让程序启动不了。"""
+    path = tmp_path / "quotes.json"
+    path.write_bytes('{"quotes": ["你好"]}'.encode("gbk"))
+    assert quotes.load_quotes(path) == quotes.DEFAULT_QUOTES

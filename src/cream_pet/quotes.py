@@ -2,7 +2,8 @@
 
 - 首次运行自动生成 data/quotes.json（内容即 DEFAULT_QUOTES）；
 - 用户用任意文本编辑器修改该文件，保存后立即生效（每次播放都重新读取）；
-- 文件损坏或内容为空时回退到默认语录，不影响程序运行。
+- 文件请存为 UTF-8（带不带 BOM 都行）；
+- 文件损坏、编码不对或内容为空时回退到默认语录，不影响程序运行。
 """
 from __future__ import annotations
 
@@ -48,10 +49,11 @@ def load_quotes(path: Path) -> list[str]:
     支持两种格式：{"quotes": [...]} 或直接的字符串数组。
     空的、非字符串的条目会被过滤。
     """
-    ensure_file(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        ensure_file(path)
+        # utf-8-sig：兼容记事本保存的带 BOM 文件
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):  # ValueError 含 JSONDecodeError / UnicodeDecodeError
         return list(DEFAULT_QUOTES)
     raw = data.get("quotes") if isinstance(data, dict) else data
     if not isinstance(raw, list):

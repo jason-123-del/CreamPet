@@ -7,3 +7,4 @@ ASSETS = REPO_ROOT / "assets"
 DATA_DIR = REPO_ROOT / "data"
 REMINDERS_FILE = DATA_DIR / "reminders.json"
 QUOTES_FILE = DATA_DIR / "quotes.json"
+LOCK_FILE = DATA_DIR / "creampet.lock"      # 单实例锁
